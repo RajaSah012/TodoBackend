@@ -13,7 +13,7 @@ const conversationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Message",
     },
-    lastMessageTime: {
+    lastActivity: {
       type: Date,
       default: Date.now,
     },
@@ -22,5 +22,17 @@ const conversationSchema = new mongoose.Schema(
     timestamps: true,
   },
 )
+
+// Ensure only two participants per conversation
+conversationSchema.pre("save", function (next) {
+  if (this.participants.length !== 2) {
+    return next(new Error("Conversation must have exactly 2 participants"))
+  }
+  next()
+})
+
+// Index for faster queries
+conversationSchema.index({ participants: 1 })
+conversationSchema.index({ lastActivity: -1 })
 
 module.exports = mongoose.model("Conversation", conversationSchema)

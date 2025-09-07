@@ -8,6 +8,7 @@ require("dotenv").config()
 const authRoutes = require("./routes/auth")
 const userRoutes = require("./routes/users")
 const messageRoutes = require("./routes/messages")
+
 const User = require("./models/User")
 const Message = require("./models/Message")
 
@@ -24,189 +25,210 @@ const io = socketIo(server, {
 app.use(cors())
 app.use(express.json())
 
-// API Request Logging Middleware
-app.use((req, res, next) => {
-  const timestamp = new Date().toISOString()
-  const method = req.method
-  const url = req.originalUrl
-  const ip = req.ip || req.connection.remoteAddress
-  
-  console.log(`[${timestamp}] ${method} ${url} - IP: ${ip}`)
-  
-  // Log request body for POST/PUT/PATCH requests (be careful with sensitive data)
-  if (['POST', 'PUT', 'PATCH'].includes(method) && req.body && Object.keys(req.body).length > 0) {
-    console.log('Request Body:', JSON.stringify(req.body, null, 2))
-  }
-  
-  // Log query parameters if they exist
-  if (Object.keys(req.query).length > 0) {
-    console.log('Query Params:', JSON.stringify(req.query, null, 2))
-  }
-  
-  // Log response when it's sent
-  const originalSend = res.send
-  res.send = function(body) {
-    const statusCode = res.statusCode
-    console.log(`[${timestamp}] Response: ${method} ${url} - Status: ${statusCode}`)
-    originalSend.call(this, body)
-  }
-  
-  next()
-})
-
 // Routes
 app.use("/api/auth", authRoutes)
 app.use("/api/users", userRoutes)
 app.use("/api/messages", messageRoutes)
 
-// Health check
-app.get("/api/health", (req, res) => {
-  res.json({ status: "Server is running!" })
-})
+// Connect to MongoDB
+mongoose
+  .connect(process.env.MONGODB_URI, {
+    useNewUrlParser: true,
+    useUnifiedTopology: true,
+  })
+  .then(() => console.log("✅ Connected to MongoDB"))
+  .catch((err) => console.error("❌ MongoDB connection error:", err))
 
 // Socket.IO connection handling
-const connectedUsers = new Map()
-
 io.on("connection", (socket) => {
-  console.log("User connected:", socket.id)
+  console.log("👤 User connected:", socket.id)
 
   // User joins with their ID
   socket.on("join", async (userId) => {
     try {
       socket.userId = userId
-      connectedUsers.set(userId, socket.id)
+      socket.join(userId)
 
       // Update user online status
       await User.findByIdAndUpdate(userId, {
         isOnline: true,
+        socketId: socket.id,
         lastSeen: new Date(),
       })
 
-      // Notify all users about online status
-      socket.broadcast.emit("user_online", userId)
+      // Notify others that user is online
+      socket.broadcast.emit("user_online", { userId })
 
-      console.log(`User ${userId} joined`)
+      console.log(`✅ User ${userId} joined and is online`)
     } catch (error) {
-      console.error("Error in join:", error)
+      console.error("Join error:", error)
     }
   })
 
-  // Handle sending messages
+  // Handle message sending
   socket.on("message:send", async (data) => {
     try {
-      const { receiverId, content, senderId } = data
+      const { receiverId, senderId, content } = data
 
-      // Save message to database
+      // Create and save message
       const message = new Message({
         sender: senderId,
         receiver: receiverId,
-        content,
-        messageType: "text",
+        content: content.trim(),
       })
 
       await message.save()
       await message.populate("sender", "username")
       await message.populate("receiver", "username")
 
-      // Send to receiver if online
-      const receiverSocketId = connectedUsers.get(receiverId)
-      if (receiverSocketId) {
-        io.to(receiverSocketId).emit("message:new", {
-          id: message._id,
-          content: message.content,
-          sender: message.sender,
-          receiver: message.receiver,
-          createdAt: message.createdAt,
-          isRead: message.isRead,
-        })
-      }
-
-      // Confirm to sender
-      socket.emit("message:sent", {
+      const messageData = {
         id: message._id,
         content: message.content,
-        sender: message.sender,
-        receiver: message.receiver,
+        sender: {
+          id: message.sender._id,
+          username: message.sender.username,
+        },
+        receiver: {
+          id: message.receiver._id,
+          username: message.receiver.username,
+        },
+        status: message.status,
         createdAt: message.createdAt,
-        isRead: message.isRead,
-      })
+      }
+
+      // Send to sender (confirmation)
+      socket.emit("message:sent", messageData)
+
+      // Send to receiver
+      socket.to(receiverId).emit("message:new", messageData)
+
+      console.log(`📤 Message sent from ${senderId} to ${receiverId}`)
     } catch (error) {
-      console.error("Error sending message:", error)
+      console.error("Message send error:", error)
       socket.emit("message:error", { error: "Failed to send message" })
     }
   })
 
-  // Handle typing indicators
+  // Handle message delivered
+  socket.on("message:delivered", async (data) => {
+    try {
+      const { messageId } = data
+      const deliveredAt = new Date()
+
+      await Message.findByIdAndUpdate(messageId, {
+        status: "delivered",
+        deliveredAt,
+      })
+
+      // Find the message to get sender info
+      const message = await Message.findById(messageId)
+      if (message) {
+        socket.to(message.sender.toString()).emit("message:delivered", {
+          messageId,
+          deliveredAt,
+        })
+      }
+
+      console.log(`📬 Message ${messageId} delivered`)
+    } catch (error) {
+      console.error("Message delivered error:", error)
+    }
+  })
+
+  // Handle message read
+  socket.on("message:read", async (data) => {
+    try {
+      const { messageId, senderId } = data
+      const readAt = new Date()
+
+      await Message.findByIdAndUpdate(messageId, {
+        status: "read",
+        readAt,
+      })
+
+      socket.to(senderId).emit("message:read", {
+        messageId,
+        readAt,
+      })
+
+      console.log(`👁️ Message ${messageId} read`)
+    } catch (error) {
+      console.error("Message read error:", error)
+    }
+  })
+
+  // Handle marking all messages as read
+  socket.on("messages:mark_read", async (data) => {
+    try {
+      const { senderId, receiverId } = data
+      const readAt = new Date()
+
+      await Message.updateMany(
+        {
+          sender: senderId,
+          receiver: receiverId,
+          status: { $ne: "read" },
+        },
+        {
+          status: "read",
+          readAt,
+        },
+      )
+
+      socket.to(senderId).emit("messages:read", {
+        receiverId,
+        readAt,
+      })
+
+      console.log(`👁️ All messages from ${senderId} to ${receiverId} marked as read`)
+    } catch (error) {
+      console.error("Mark messages read error:", error)
+    }
+  })
+
+  // Handle typing events
   socket.on("typing:start", (data) => {
     const { receiverId, senderId } = data
-    const receiverSocketId = connectedUsers.get(receiverId)
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit("typing:start", { senderId })
-    }
+    socket.to(receiverId).emit("typing:start", { senderId })
+    console.log(`⌨️ ${senderId} started typing to ${receiverId}`)
   })
 
   socket.on("typing:stop", (data) => {
     const { receiverId, senderId } = data
-    const receiverSocketId = connectedUsers.get(receiverId)
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit("typing:stop", { senderId })
-    }
-  })
-
-  // Handle message read receipts
-  socket.on("message:read", async (data) => {
-    try {
-      const { messageId, senderId } = data
-
-      await Message.findByIdAndUpdate(messageId, {
-        isRead: true,
-        readAt: new Date(),
-      })
-
-      const senderSocketId = connectedUsers.get(senderId)
-      if (senderSocketId) {
-        io.to(senderSocketId).emit("message:read", { messageId })
-      }
-    } catch (error) {
-      console.error("Error marking message as read:", error)
-    }
+    socket.to(receiverId).emit("typing:stop", { senderId })
+    console.log(`⌨️ ${senderId} stopped typing to ${receiverId}`)
   })
 
   // Handle disconnection
   socket.on("disconnect", async () => {
     try {
       if (socket.userId) {
-        connectedUsers.delete(socket.userId)
+        const lastSeen = new Date()
 
         // Update user offline status
         await User.findByIdAndUpdate(socket.userId, {
           isOnline: false,
-          lastSeen: new Date(),
+          socketId: null,
+          lastSeen,
         })
 
-        // Notify all users about offline status
-        socket.broadcast.emit("user_offline", socket.userId)
+        // Notify others that user is offline
+        socket.broadcast.emit("user_offline", {
+          userId: socket.userId,
+          lastSeen,
+        })
 
-        console.log(`User ${socket.userId} disconnected`)
+        console.log(`❌ User ${socket.userId} disconnected and is offline`)
       }
     } catch (error) {
-      console.error("Error in disconnect:", error)
+      console.error("Disconnect error:", error)
     }
   })
 })
 
-// Connect to MongoDB
-mongoose
-  .connect(process.env.MONGODB_URI)
-  .then(() => {
-    console.log("Connected to MongoDB")
+const PORT = process.env.PORT || 3000
 
-    // Start server
-    const PORT = process.env.PORT || 3000
-    server.listen(PORT, () => {
-      console.log(`Server running on port ${PORT}`)
-    })
-  })
-  .catch((error) => {
-    console.error("MongoDB connection error:", error)
-  })
+server.listen(PORT, () => {
+  console.log(`🚀 Server running on port ${PORT}`)
+  console.log(`📱 Socket.IO server ready for connections`)
+})

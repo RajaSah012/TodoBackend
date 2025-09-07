@@ -16,15 +16,15 @@ const messageSchema = new mongoose.Schema(
       type: String,
       required: true,
       trim: true,
+      maxlength: 1000,
     },
-    messageType: {
+    status: {
       type: String,
-      enum: ["text", "image", "file"],
-      default: "text",
+      enum: ["sent", "delivered", "read"],
+      default: "sent",
     },
-    isRead: {
-      type: Boolean,
-      default: false,
+    deliveredAt: {
+      type: Date,
     },
     readAt: {
       type: Date,
@@ -34,5 +34,9 @@ const messageSchema = new mongoose.Schema(
     timestamps: true,
   },
 )
+
+// Index for faster queries
+messageSchema.index({ sender: 1, receiver: 1, createdAt: -1 })
+messageSchema.index({ receiver: 1, status: 1 })
 
 module.exports = mongoose.model("Message", messageSchema)

@@ -5,17 +5,11 @@ const auth = require("../middleware/auth")
 
 const router = express.Router()
 
-// Get conversation messages
+// Get messages between two users
 router.get("/conversations/:userId/messages", auth, async (req, res) => {
   try {
     const { userId } = req.params
     const { page = 1, limit = 50 } = req.query
-
-    // Verify the other user exists
-    const otherUser = await User.findById(userId)
-    if (!otherUser) {
-      return res.status(404).json({ error: "User not found" })
-    }
 
     const messages = await Message.find({
       $or: [
@@ -25,18 +19,30 @@ router.get("/conversations/:userId/messages", auth, async (req, res) => {
     })
       .populate("sender", "username")
       .populate("receiver", "username")
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: 1 })
       .limit(limit * 1)
       .skip((page - 1) * limit)
 
-    // Mark messages as read
-    await Message.updateMany(
-      { sender: userId, receiver: req.user._id, isRead: false },
-      { isRead: true, readAt: new Date() },
-    )
+    // Get other user info
+    const otherUser = await User.findById(userId).select("-password")
 
     res.json({
-      messages: messages.reverse(),
+      messages: messages.map((msg) => ({
+        id: msg._id,
+        content: msg.content,
+        sender: {
+          id: msg.sender._id,
+          username: msg.sender.username,
+        },
+        receiver: {
+          id: msg.receiver._id,
+          username: msg.receiver.username,
+        },
+        status: msg.status,
+        createdAt: msg.createdAt,
+        deliveredAt: msg.deliveredAt,
+        readAt: msg.readAt,
+      })),
       otherUser: {
         id: otherUser._id,
         username: otherUser.username,
@@ -45,35 +51,45 @@ router.get("/conversations/:userId/messages", auth, async (req, res) => {
       },
     })
   } catch (error) {
-    res.status(500).json({ error: error.message })
+    console.error("Get messages error:", error)
+    res.status(500).json({ error: "Server error" })
   }
 })
 
-// Send message
+// Send message (HTTP endpoint - backup)
 router.post("/send", auth, async (req, res) => {
   try {
-    const { receiverId, content, messageType = "text" } = req.body
-
-    // Verify receiver exists
-    const receiver = await User.findById(receiverId)
-    if (!receiver) {
-      return res.status(404).json({ error: "Receiver not found" })
-    }
+    const { receiverId, content } = req.body
 
     const message = new Message({
       sender: req.user._id,
       receiver: receiverId,
-      content,
-      messageType,
+      content: content.trim(),
     })
 
     await message.save()
     await message.populate("sender", "username")
     await message.populate("receiver", "username")
 
-    res.status(201).json({ message })
+    res.status(201).json({
+      message: {
+        id: message._id,
+        content: message.content,
+        sender: {
+          id: message.sender._id,
+          username: message.sender.username,
+        },
+        receiver: {
+          id: message.receiver._id,
+          username: message.receiver.username,
+        },
+        status: message.status,
+        createdAt: message.createdAt,
+      },
+    })
   } catch (error) {
-    res.status(500).json({ error: error.message })
+    console.error("Send message error:", error)
+    res.status(500).json({ error: "Server error" })
   }
 })
 

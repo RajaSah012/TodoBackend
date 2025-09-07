@@ -9,7 +9,7 @@ const router = express.Router()
 router.get("/", auth, async (req, res) => {
   try {
     const users = await User.find({ _id: { $ne: req.user._id } })
-      .select("-password")
+      .select("-password -email")
       .sort({ isOnline: -1, lastSeen: -1 })
 
     // Get last message for each user
@@ -24,10 +24,16 @@ router.get("/", auth, async (req, res) => {
           .sort({ createdAt: -1 })
           .populate("sender", "username")
 
+        // Get unread count
+        const unreadCount = await Message.countDocuments({
+          sender: user._id,
+          receiver: req.user._id,
+          status: { $ne: "read" },
+        })
+
         return {
           id: user._id,
           username: user.username,
-          email: user.email,
           isOnline: user.isOnline,
           lastSeen: user.lastSeen,
           lastMessage: lastMessage
@@ -35,15 +41,18 @@ router.get("/", auth, async (req, res) => {
                 content: lastMessage.content,
                 createdAt: lastMessage.createdAt,
                 sender: lastMessage.sender.username,
+                status: lastMessage.status,
               }
             : null,
+          unreadCount,
         }
       }),
     )
 
     res.json({ users: usersWithLastMessage })
   } catch (error) {
-    res.status(500).json({ error: error.message })
+    console.error("Get users error:", error)
+    res.status(500).json({ error: "Server error" })
   }
 })
 

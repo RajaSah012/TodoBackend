@@ -17,7 +17,7 @@ router.post("/register", async (req, res) => {
 
     if (existingUser) {
       return res.status(400).json({
-        error: "User with this email or username already exists",
+        error: existingUser.email === email ? "Email already registered" : "Username already taken",
       })
     }
 
@@ -36,20 +36,24 @@ router.post("/register", async (req, res) => {
         username: user.username,
         email: user.email,
         isOnline: user.isOnline,
+        lastSeen: user.lastSeen,
       },
     })
   } catch (error) {
-    res.status(500).json({ error: error.message })
+    console.error("Registration error:", error)
+    res.status(500).json({ error: "Server error during registration" })
   }
 })
 
 // Login
 router.post("/login", async (req, res) => {
   try {
-    const { email, password } = req.body
+    const { email, password } = req.body // Frontend sends 'email' field
 
-    // Find user by email
-    const user = await User.findOne({ email })
+    // Find user by email OR username (in case email field contains username)
+    const user = await User.findOne({
+      $or: [{ email }, { username: email }] // ✅ Search by both email and username
+    })
     if (!user) {
       return res.status(400).json({ error: "Invalid credentials" })
     }
@@ -60,8 +64,9 @@ router.post("/login", async (req, res) => {
       return res.status(400).json({ error: "Invalid credentials" })
     }
 
-    // Update online status
+    // Update user status
     user.isOnline = true
+    user.lastSeen = new Date()
     await user.save()
 
     // Generate JWT token
@@ -75,23 +80,31 @@ router.post("/login", async (req, res) => {
         username: user.username,
         email: user.email,
         isOnline: user.isOnline,
+        lastSeen: user.lastSeen,
       },
     })
   } catch (error) {
-    res.status(500).json({ error: error.message })
+    console.error("Login error:", error)
+    res.status(500).json({ error: "Server error during login" })
   }
 })
 
 // Get current user
 router.get("/me", auth, async (req, res) => {
-  res.json({
-    user: {
-      id: req.user._id,
-      username: req.user.username,
-      email: req.user.email,
-      isOnline: req.user.isOnline,
-    },
-  })
+  try {
+    res.json({
+      user: {
+        id: req.user._id,
+        username: req.user.username,
+        email: req.user.email,
+        isOnline: req.user.isOnline,
+        lastSeen: req.user.lastSeen,
+      },
+    })
+  } catch (error) {
+    console.error("Get user error:", error)
+    res.status(500).json({ error: "Server error" })
+  }
 })
 
 module.exports = router
