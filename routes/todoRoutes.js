@@ -59,6 +59,12 @@ const createTodoValidation = [
     .optional({ nullable: true })
     .matches(timePattern)
     .withMessage("Time must be in HH:mm format"),
+  body("notificationToken")
+    .optional({ nullable: true })
+    .isString()
+    .withMessage("notificationToken must be a string")
+    .isLength({ max: 500 })
+    .withMessage("notificationToken must be at most 500 characters"),
   body("hasReminder")
     .optional()
     .isBoolean()
@@ -68,6 +74,10 @@ const createTodoValidation = [
     .optional()
     .isBoolean()
     .withMessage("reminderAlertShown must be boolean"),
+  body("overdueNotificationSent")
+    .optional()
+    .isBoolean()
+    .withMessage("overdueNotificationSent must be boolean"),
 ];
 
 const updateTodoValidation = [
@@ -100,6 +110,12 @@ const updateTodoValidation = [
     .optional({ nullable: true })
     .matches(timePattern)
     .withMessage("Time must be in HH:mm format"),
+  body("notificationToken")
+    .optional({ nullable: true })
+    .isString()
+    .withMessage("notificationToken must be a string")
+    .isLength({ max: 500 })
+    .withMessage("notificationToken must be at most 500 characters"),
   body("hasReminder")
     .optional()
     .isBoolean()
@@ -109,6 +125,10 @@ const updateTodoValidation = [
     .optional()
     .isBoolean()
     .withMessage("reminderAlertShown must be boolean"),
+  body("overdueNotificationSent")
+    .optional()
+    .isBoolean()
+    .withMessage("overdueNotificationSent must be boolean"),
 ];
 
 router.get(

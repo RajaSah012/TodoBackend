@@ -2,6 +2,7 @@ const { validationResult } = require("express-validator");
 const mongoose = require("mongoose");
 
 const Todo = require("../models/Todo");
+const { buildDueDateTime } = require("../services/overdueNotificationService");
 
 function buildDateRange(dateString) {
   const date = new Date(dateString);
@@ -25,6 +26,68 @@ function sendValidationError(res, errors) {
     message: "Validation failed",
     errors: errors.array(),
   });
+}
+
+function normalizeTodoPayload(payload, existingTodo = null) {
+  const normalizedPayload = { ...payload };
+  const currentTodo = existingTodo ? existingTodo.toObject() : {};
+
+  const nextDate =
+    normalizedPayload.date !== undefined ? normalizedPayload.date : currentTodo.date;
+  const nextTime =
+    normalizedPayload.time !== undefined ? normalizedPayload.time : currentTodo.time;
+  const nextCompletionState =
+    normalizedPayload.isCompleted !== undefined
+      ? normalizedPayload.isCompleted
+      : currentTodo.isCompleted;
+  const nextToken =
+    normalizedPayload.notificationToken !== undefined
+      ? normalizedPayload.notificationToken
+      : currentTodo.notificationToken;
+
+  const dateChanged =
+    normalizedPayload.date !== undefined &&
+    String(currentTodo.date || "") !== String(normalizedPayload.date || "");
+  const timeChanged =
+    normalizedPayload.time !== undefined &&
+    String(currentTodo.time || "") !== String(normalizedPayload.time || "");
+  const tokenChanged =
+    normalizedPayload.notificationToken !== undefined &&
+    String(currentTodo.notificationToken || "") !==
+      String(normalizedPayload.notificationToken || "");
+  const reopened =
+    existingTodo &&
+    currentTodo.isCompleted === true &&
+    normalizedPayload.isCompleted === false;
+
+  if (nextCompletionState) {
+    normalizedPayload.overdueNotificationSent = true;
+    normalizedPayload.overdueNotifiedAt = null;
+    return normalizedPayload;
+  }
+
+  if (!nextDate || !nextToken) {
+    normalizedPayload.overdueNotificationSent = false;
+    normalizedPayload.overdueNotifiedAt = null;
+    return normalizedPayload;
+  }
+
+  if (!existingTodo || dateChanged || timeChanged || tokenChanged || reopened) {
+    normalizedPayload.overdueNotificationSent = false;
+    normalizedPayload.overdueNotifiedAt = null;
+  }
+
+  const dueAt = buildDueDateTime({
+    date: nextDate,
+    time: nextTime,
+  });
+
+  if (!dueAt) {
+    normalizedPayload.overdueNotificationSent = false;
+    normalizedPayload.overdueNotifiedAt = null;
+  }
+
+  return normalizedPayload;
 }
 
 exports.getTodos = async (req, res, next) => {
@@ -105,7 +168,7 @@ exports.createTodo = async (req, res, next) => {
       return sendValidationError(res, errors);
     }
 
-    const todo = await Todo.create(req.body);
+    const todo = await Todo.create(normalizeTodoPayload(req.body));
 
     res.status(201).json({
       success: true,
@@ -124,17 +187,23 @@ exports.updateTodo = async (req, res, next) => {
       return sendValidationError(res, errors);
     }
 
-    const todo = await Todo.findByIdAndUpdate(req.params.id, req.body, {
-      new: true,
-      runValidators: true,
-    });
+    const existingTodo = await Todo.findById(req.params.id);
 
-    if (!todo) {
+    if (!existingTodo) {
       return res.status(404).json({
         success: false,
         message: "Todo not found",
       });
     }
+
+    const todo = await Todo.findByIdAndUpdate(
+      req.params.id,
+      normalizeTodoPayload(req.body, existingTodo),
+      {
+        new: true,
+        runValidators: true,
+      }
+    );
 
     res.json({
       success: true,
@@ -158,6 +227,15 @@ exports.toggleTodoStatus = async (req, res, next) => {
     }
 
     todo.isCompleted = !todo.isCompleted;
+
+    if (todo.isCompleted) {
+      todo.overdueNotificationSent = true;
+      todo.overdueNotifiedAt = null;
+    } else {
+      todo.overdueNotificationSent = false;
+      todo.overdueNotifiedAt = null;
+    }
+
     await todo.save();
 
     res.json({

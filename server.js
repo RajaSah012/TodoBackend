@@ -7,6 +7,10 @@ const helmet = require("helmet");
 const mongoose = require("mongoose");
 const morgan = require("morgan");
 
+const { initializeFirebase } = require("./services/firebaseService");
+const {
+  startOverdueNotificationService,
+} = require("./services/overdueNotificationService");
 const todoRoutes = require("./routes/todoRoutes");
 
 const app = express();
@@ -60,6 +64,9 @@ async function startServer() {
 
   await mongoose.connect(MONGODB_URI);
   console.log("MongoDB connected");
+
+  initializeFirebase();
+  startOverdueNotificationService();
 
   app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);

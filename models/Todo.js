@@ -49,6 +49,12 @@ const todoSchema = new mongoose.Schema(
       match: /^([01]\d|2[0-3]):([0-5]\d)$/,
       default: null,
     },
+    notificationToken: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+      default: null,
+    },
     hasReminder: {
       type: Boolean,
       default: false,
@@ -60,6 +66,14 @@ const todoSchema = new mongoose.Schema(
     reminderAlertShown: {
       type: Boolean,
       default: false,
+    },
+    overdueNotificationSent: {
+      type: Boolean,
+      default: false,
+    },
+    overdueNotifiedAt: {
+      type: Date,
+      default: null,
     },
   },
   {
