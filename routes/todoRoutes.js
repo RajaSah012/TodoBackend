@@ -6,6 +6,7 @@ const todoController = require("../controller/todoController");
 const router = express.Router();
 
 const priorityValues = ["high", "medium", "low", "none"];
+const timePattern = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 const reminderTimeValidator = body("reminderTime")
   .optional({ nullable: true })
@@ -54,6 +55,10 @@ const createTodoValidation = [
     .withMessage("Date is required")
     .isISO8601()
     .withMessage("Date must be a valid ISO date"),
+  body("time")
+    .optional({ nullable: true })
+    .matches(timePattern)
+    .withMessage("Time must be in HH:mm format"),
   body("hasReminder")
     .optional()
     .isBoolean()
@@ -91,6 +96,10 @@ const updateTodoValidation = [
     .optional()
     .isISO8601()
     .withMessage("Date must be a valid ISO date"),
+  body("time")
+    .optional({ nullable: true })
+    .matches(timePattern)
+    .withMessage("Time must be in HH:mm format"),
   body("hasReminder")
     .optional()
     .isBoolean()

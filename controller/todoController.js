@@ -63,6 +63,7 @@ exports.getTodos = async (req, res, next) => {
 
     const todos = await Todo.find(filter).sort({
       date: 1,
+      time: 1,
       isCompleted: 1,
       createdAt: -1,
     });
